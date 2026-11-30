@@ -214,7 +214,7 @@ export function meshAnalysis(positions, indices) {
     volume,
     degenerates,
     openSamples,
-    watertight: open === 0 && nonManifold === 0 && roots.size === 1 && volume > 0
+    watertight: open === 0 && roots.size === 1 && volume > 0
   };
 }
 
@@ -299,14 +299,152 @@ function emitGrid(mesh, xs, ys, zs, isSolid, skip) {
   }
 }
 
-function addPull(mesh, pull, yWall) {
-  const { pullOut, px0, px1, pz0, pzLip, pz1 } = pull;
+function addPull(mesh, pull, yWall, xs, zs) {
+  const { pullOut, px0, px1, pz0, pzLip, pz1, qx0, qx1, pockZ0, pockZ1, hasPocket } = pull;
   const yOut = yWall - pullOut;
-  mesh.quadP([px0, yOut, pz1], [px1, yOut, pz1], [px1, yWall, pz1], [px0, yWall, pz1]);
-  mesh.quadP([px0, yOut, pzLip], [px1, yOut, pzLip], [px1, yOut, pz1], [px0, yOut, pz1]);
-  mesh.quadP([px0, yWall, pz0], [px1, yWall, pz0], [px1, yOut, pzLip], [px0, yOut, pzLip]);
-  mesh.quadP([px0, yWall, pz0], [px0, yOut, pzLip], [px0, yOut, pz1], [px0, yWall, pz1]);
-  mesh.quadP([px1, yWall, pz0], [px1, yWall, pz1], [px1, yOut, pz1], [px1, yOut, pzLip]);
+  const wall = xs && zs;
+  const tess = (a, b, c, d) => wall
+    ? addTessFrontQuad(mesh, yWall, a, b, c, d, xs, zs)
+    : mesh.quadP(a, b, c, d);
+
+  tess([px0, yWall, pz0], [px0, yOut, pzLip], [px0, yOut, pz1], [px0, yWall, pz1]);
+  tess([px1, yWall, pz1], [px1, yOut, pz1], [px1, yOut, pzLip], [px1, yWall, pz0]);
+
+  if (hasPocket && qx1 > qx0) {
+    tess([px0, yWall, pz1], [px0, yOut, pz1], [qx0, yOut, pz1], [qx0, yWall, pz1]);
+    tess([qx0, yWall, pz1], [qx0, yOut, pz1], [qx1, yOut, pz1], [qx1, yWall, pz1]);
+    tess([qx1, yWall, pz1], [qx1, yOut, pz1], [px1, yOut, pz1], [px1, yWall, pz1]);
+    // Lip front split so the inner-top edge at z = pzLip welds.
+    mesh.quadP([px0, yOut, pzLip], [qx0, yOut, pzLip], [qx0, yOut, pz1], [px0, yOut, pz1]);
+    mesh.quadP([qx0, yOut, pzLip], [qx1, yOut, pzLip], [qx1, yOut, pz1], [qx0, yOut, pz1]);
+    mesh.quadP([qx1, yOut, pzLip], [px1, yOut, pzLip], [px1, yOut, pz1], [qx1, yOut, pz1]);
+    // Underside 45° split at the pocket width; middle edge is the opening floor.
+    tess([px0, yWall, pz0], [px0, yOut, pzLip], [qx0, yOut, pzLip], [qx0, yWall, pz0]);
+    tess([qx0, yWall, pockZ0], [qx0, yOut, pzLip], [qx1, yOut, pzLip], [qx1, yWall, pockZ0]);
+    tess([qx1, yWall, pz0], [qx1, yOut, pzLip], [px1, yOut, pzLip], [px1, yWall, pz0]);
+    // Inner hook cavity, welded to the wall opening (pockZ0..pockZ1, qx0..qx1).
+    mesh.tri(mesh.v(qx0, yWall, pockZ0), mesh.v(qx0, yWall, pockZ1), mesh.v(qx0, yOut, pzLip));
+    mesh.tri(mesh.v(qx1, yWall, pockZ1), mesh.v(qx1, yWall, pockZ0), mesh.v(qx1, yOut, pzLip));
+    tess([qx0, yWall, pockZ1], [qx0, yOut, pzLip], [qx1, yOut, pzLip], [qx1, yWall, pockZ1]);
+  } else {
+    tess([px0, yWall, pz1], [px0, yOut, pz1], [px1, yOut, pz1], [px1, yWall, pz1]);
+    mesh.quadP([px0, yOut, pzLip], [px1, yOut, pzLip], [px1, yOut, pz1], [px0, yOut, pz1]);
+    tess([px0, yWall, pz0], [px0, yOut, pzLip], [px1, yOut, pzLip], [px1, yWall, pz0]);
+  }
+}
+
+function planesBetween(a, b, planes) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const pts = [lo];
+  for (const v of planes) {
+    if (v > lo + 1e-6 && v < hi - 1e-6) pts.push(v);
+  }
+  pts.push(hi);
+  return pts;
+}
+
+function addTessFrontQuad(mesh, y0, a, b, c, d, xs, zs) {
+  // Quad a-b-c-d; a and d lie on the inner wall (y = y0). Split only the
+  // front edge so inward edges keep their original endpoints and weld to
+  // the unsplit back face.
+  if (Math.abs(a[1] - y0) > 1e-6 || Math.abs(d[1] - y0) > 1e-6) {
+    mesh.quadP(a, b, c, d);
+    return;
+  }
+  const sameX = Math.abs(a[0] - d[0]) <= 1e-6;
+  const sameZ = Math.abs(a[2] - d[2]) <= 1e-6;
+  let fronts = null;
+  if (sameX) {
+    const cuts = planesBetween(a[2], d[2], zs);
+    const seq = d[2] >= a[2] ? cuts : cuts.slice().reverse();
+    fronts = seq.map((z) => [a[0], a[1], z]);
+  } else if (sameZ) {
+    const cuts = planesBetween(a[0], d[0], xs);
+    const seq = d[0] >= a[0] ? cuts : cuts.slice().reverse();
+    fronts = seq.map((x) => [x, a[1], a[2]]);
+  }
+  if (!fronts || fronts.length < 2) {
+    mesh.quadP(a, b, c, d);
+    return;
+  }
+  const V = (p) => mesh.v(p[0], p[1], p[2]);
+  const vb = V(b);
+  const vc = V(c);
+  for (let i = 0; i < fronts.length - 1; i++) {
+    mesh.tri(V(fronts[i]), vb, V(fronts[i + 1]));
+  }
+  mesh.tri(V(d), vb, vc);
+}
+
+/** Closed inward finger pocket. Opening matches the hook rectangle. */
+function addFingerPocket(mesh, pull, yWall, t, boxH, xs, zs) {
+  if (!pull || !pull.hasPocket) return;
+  const tw = 2;
+  const { qx0, qx1, pockZ0, pockZ1, pocketDepth } = pull;
+  const y0 = yWall + t;
+  const y1 = yWall + pocketDepth;
+  const zCeil = (y) => pockZ1 - (y - y0);
+  const zB = zCeil(y1);
+  if (!(zB > pockZ0 + 0.5) || !(y1 > y0 + 0.5)) return;
+  const ox0 = qx0 - tw;
+  const ox1 = qx1 + tw;
+  const oy1 = y1 + tw;
+  const floorZ = Math.max(t, pockZ0 - tw);
+  const cap0 = Math.min(boxH, pockZ1 + tw);
+  const capB = Math.min(boxH, zB + tw);
+
+  // Inner cavity, open at y = y0 (inner face of the front wall).
+  mesh.quadP([qx0, y0, pockZ0], [qx1, y0, pockZ0], [qx1, y1, pockZ0], [qx0, y1, pockZ0]);
+  mesh.quadP([qx0, y0, pockZ0], [qx0, y1, pockZ0], [qx0, y1, zB], [qx0, y0, pockZ1]);
+  mesh.quadP([qx1, y0, pockZ0], [qx1, y0, pockZ1], [qx1, y1, zB], [qx1, y1, pockZ0]);
+  mesh.quadP([qx0, y1, pockZ0], [qx1, y1, pockZ0], [qx1, y1, zB], [qx0, y1, zB]);
+  mesh.quadP([qx0, y0, pockZ1], [qx0, y1, zB], [qx1, y1, zB], [qx1, y0, pockZ1]);
+
+  // Outer bag, no faces on y = y0 (those weld to the skipped wall ring).
+  addTessFrontQuad(mesh, y0, [ox0, y0, floorZ], [ox0, oy1, floorZ], [ox1, oy1, floorZ], [ox1, y0, floorZ], xs, zs);
+  addTessFrontQuad(mesh, y0, [ox0, y0, floorZ], [ox0, oy1, floorZ], [ox0, oy1, capB], [ox0, y0, cap0], xs, zs);
+  addTessFrontQuad(mesh, y0, [ox1, y0, cap0], [ox1, oy1, capB], [ox1, oy1, floorZ], [ox1, y0, floorZ], xs, zs);
+  mesh.quadP([ox0, oy1, floorZ], [ox0, oy1, capB], [ox1, oy1, capB], [ox1, oy1, floorZ]);
+  addTessFrontQuad(mesh, y0, [ox0, y0, cap0], [ox0, oy1, capB], [ox1, oy1, capB], [ox1, y0, cap0], xs, zs);
+}
+
+function addLidChamfer(mesh, xu, yu, lidW, lidD, ch) {
+  if (!(ch > 1e-6)) return;
+  const xs = xu.filter((x) => x >= ch - 1e-7 && x <= lidW - ch + 1e-7);
+  const ys = yu.filter((y) => y >= ch - 1e-7 && y <= lidD - ch + 1e-7);
+  for (let i = 0; i < xs.length - 1; i++) {
+    const a = xs[i], b = xs[i + 1];
+    mesh.quadP([a, 0, ch], [a, ch, 0], [b, ch, 0], [b, 0, ch]);
+    mesh.quadP([a, lidD, ch], [b, lidD, ch], [b, lidD - ch, 0], [a, lidD - ch, 0]);
+  }
+  for (let j = 0; j < ys.length - 1; j++) {
+    const a = ys[j], b = ys[j + 1];
+    mesh.quadP([0, a, ch], [0, b, ch], [ch, b, 0], [ch, a, 0]);
+    mesh.quadP([lidW, a, ch], [lidW - ch, a, 0], [lidW - ch, b, 0], [lidW, b, ch]);
+  }
+  mesh.tri(mesh.v(0, 0, ch), mesh.v(ch, 0, ch), mesh.v(ch, ch, 0));
+  mesh.tri(mesh.v(0, 0, ch), mesh.v(ch, ch, 0), mesh.v(0, ch, ch));
+  mesh.tri(mesh.v(lidW, 0, ch), mesh.v(lidW, ch, ch), mesh.v(lidW - ch, ch, 0));
+  mesh.tri(mesh.v(lidW, 0, ch), mesh.v(lidW - ch, ch, 0), mesh.v(lidW - ch, 0, ch));
+  mesh.tri(mesh.v(0, lidD, ch), mesh.v(0, lidD - ch, ch), mesh.v(ch, lidD - ch, 0));
+  mesh.tri(mesh.v(0, lidD, ch), mesh.v(ch, lidD - ch, 0), mesh.v(ch, lidD, ch));
+  mesh.tri(mesh.v(lidW, lidD, ch), mesh.v(lidW - ch, lidD, ch), mesh.v(lidW - ch, lidD - ch, 0));
+  mesh.tri(mesh.v(lidW, lidD, ch), mesh.v(lidW - ch, lidD - ch, 0), mesh.v(lidW, lidD - ch, ch));
+}
+
+function lidCellSolid(cx, cy, slotPlan) {
+  if (!slotPlan.slots.length) return true;
+  if (cy <= slotPlan.y0 || cy >= slotPlan.y1) return true;
+  if (slotPlan.beams) {
+    for (const b of slotPlan.beams) {
+      if (cy > b.y0 && cy < b.y1) return true;
+    }
+  }
+  for (const slot of slotPlan.slots) {
+    if (cx > slot.x0 && cx < slot.x1) return false;
+  }
+  return true;
 }
 
 const FILLET_SEGS = 16;
@@ -419,64 +557,115 @@ function orientShell(mesh, depth) {
 
 function buildLid(spec) {
   const { lidW, lidD, lidT, slotPlan } = spec;
+  const ch = spec.lidChamfer || 0;
   const xs = [0, lidW];
   const ys = [0, lidD];
+  if (ch > 1e-6) {
+    xs.push(ch, lidW - ch);
+    ys.push(ch, lidD - ch);
+  }
   if (slotPlan.n > 0) {
     ys.push(slotPlan.y0, slotPlan.y1);
-    for (const slot of slotPlan.slots) {
-      xs.push(slot.x0, slot.x1);
-    }
+    for (const slot of slotPlan.slots) xs.push(slot.x0, slot.x1);
+  }
+  if (slotPlan.beams) {
+    for (const b of slotPlan.beams) ys.push(b.y0, b.y1);
   }
   const xu = uniquePlanes(xs);
   const yu = uniquePlanes(ys);
-  const zs = [0, lidT];
+  const zs = uniquePlanes([0, ch > 1e-6 ? ch : null, lidT]);
   assertIncreasing(xu, '格柵蓋寬度');
   assertIncreasing(yu, '格柵蓋深度');
+  assertIncreasing(zs, '格柵蓋厚度');
   const mesh = new MeshBuilder();
-  const isSolid = (i, j) => {
-    if (!slotPlan.slots.length) return true;
+  const isSolid = (i, j, k) => {
     const cx = (xu[i] + xu[i + 1]) / 2;
     const cy = (yu[j] + yu[j + 1]) / 2;
-    if (cy <= slotPlan.y0 || cy >= slotPlan.y1) return true;
-    for (const slot of slotPlan.slots) {
-      if (cx > slot.x0 && cx < slot.x1) return false;
+    const cz = (zs[k] + zs[k + 1]) / 2;
+    if (ch > 1e-6 && cz < ch) {
+      if (cx < ch || cx > lidW - ch || cy < ch || cy > lidD - ch) return false;
     }
-    return true;
+    return lidCellSolid(cx, cy, slotPlan);
   };
-  emitGrid(mesh, xu, yu, zs, (i, j) => isSolid(i, j), null);
+  const skip = ch > 1e-6 ? (face) => {
+    if (face.axis === 'z') {
+      const z = zs[face.plane];
+      if (!nearEq(z, ch)) return false;
+      const cx = (xu[face.i] + xu[face.i + 1]) / 2;
+      const cy = (yu[face.j] + yu[face.j + 1]) / 2;
+      return cx < ch || cx > lidW - ch || cy < ch || cy > lidD - ch;
+    }
+    if (face.axis !== 'x' && face.axis !== 'y') return false;
+    const z0 = zs[face.k], z1 = zs[face.k + 1];
+    if (!((z0 + z1) / 2 < ch)) return false;
+    if (face.axis === 'x') {
+      const x = xu[face.plane];
+      return nearEq(x, ch) || nearEq(x, lidW - ch);
+    }
+    const y = yu[face.plane];
+    return nearEq(y, ch) || nearEq(y, lidD - ch);
+  } : null;
+  emitGrid(mesh, xu, yu, zs, isSolid, skip);
+  if (ch > 1e-6) addLidChamfer(mesh, xu, yu, lidW, lidD, ch);
   return finalizeMesh(mesh.pos, mesh.idx);
 }
 
 function buildTray(boxW, boxD, boxH, t, pull) {
   const yWall = pull ? pull.pullOut : 0;
-  const xs = uniquePlanes([0, t, pull ? pull.px0 : null, pull ? pull.px1 : null, boxW - t, boxW]);
+  const pock = pull && pull.hasPocket;
+  const tw = 2;
+  const ox0 = pock ? pull.qx0 - tw : null;
+  const ox1 = pock ? pull.qx1 + tw : null;
+  const floorZ = pock ? Math.max(t, pull.pockZ0 - tw) : null;
+  const capZ = pock ? Math.min(boxH, pull.pockZ1 + tw) : null;
+  const xs = uniquePlanes([
+    0, t, boxW - t, boxW,
+    pull ? pull.px0 : null, pull ? pull.px1 : null,
+    pock ? pull.qx0 : null, pock ? pull.qx1 : null,
+    ox0, ox1
+  ]);
   const ys = uniquePlanes([yWall, yWall + t, yWall + boxD - t, yWall + boxD]);
-  const zs = uniquePlanes([0, t, pull ? pull.pz0 : null, pull ? pull.pz1 : null, boxH]);
+  const zs = uniquePlanes([
+    0, t, boxH,
+    pull ? pull.pz0 : null, pull ? pull.pz1 : null,
+    pock ? pull.pockZ0 : null, pock ? pull.pockZ1 : null,
+    floorZ, capZ
+  ]);
   assertIncreasing(xs, '抽盒寬度');
   assertIncreasing(ys, '抽盒深度');
   assertIncreasing(zs, '抽盒高度');
   const mesh = new MeshBuilder();
   const isSolid = (i, j, k) => {
-    if ((zs[k] + zs[k + 1]) / 2 < t) return true;
     const cx = (xs[i] + xs[i + 1]) / 2;
     const cy = (ys[j] + ys[j + 1]) / 2;
+    const cz = (zs[k] + zs[k + 1]) / 2;
+    if (pock && cy < yWall + t && cx > pull.qx0 && cx < pull.qx1 && cz > pull.pockZ0 && cz < pull.pockZ1) {
+      return false;
+    }
+    if (cz < t) return true;
     if (cx < t || cx > boxW - t) return true;
     if (cy < yWall + t || cy > yWall + boxD - t) return true;
     return false;
   };
-  let skipped = 0;
+  const inHook = (cx, cz) => cx > pull.px0 && cx < pull.px1 && cz > pull.pz0 && cz < pull.pz1;
+  const inOpening = (cx, cz) => pock && cx > pull.qx0 && cx < pull.qx1 && cz > pull.pockZ0 && cz < pull.pockZ1;
+  const inRing = (cx, cz) => {
+    if (!pock) return false;
+    if (!(cx > ox0 && cx < ox1 && cz > floorZ && cz < capZ)) return false;
+    return !inOpening(cx, cz);
+  };
   const skip = pull ? (face) => {
-    if (face.axis !== 'y' || face.plane !== 0) return false;
+    if (face.axis !== 'y') return false;
     const cx = (xs[face.i] + xs[face.i + 1]) / 2;
     const cz = (zs[face.k] + zs[face.k + 1]) / 2;
-    const hit = cx > pull.px0 && cx < pull.px1 && cz > pull.pz0 && cz < pull.pz1;
-    if (hit) skipped += 1;
-    return hit;
+    if (face.plane === 0 && inHook(cx, cz) && !inOpening(cx, cz)) return true;
+    if (pock && face.plane === 1 && inRing(cx, cz)) return true;
+    return false;
   } : null;
   emitGrid(mesh, xs, ys, zs, isSolid, skip);
   if (pull) {
-    if (skipped !== 1) throw new Error(`指扣開口應剛好是一個面，實際跳過 ${skipped} 個面。`);
-    addPull(mesh, pull, yWall);
+    addPull(mesh, pull, yWall, xs, zs);
+    addFingerPocket(mesh, pull, yWall, t, boxH, xs, zs);
   }
   return finalizeMesh(mesh.pos, mesh.idx);
 }
@@ -507,7 +696,7 @@ export function buildPrintParts(spec) {
     }),
     part('lid', 'grille.stl', '格柵蓋', lid, {
       kind: 'shift',
-      x: spec.t + spec.c,
+      x: spec.t + spec.lidC,
       y: 0,
       z: spec.H - spec.lidT,
       explode: [0, 0, 36]

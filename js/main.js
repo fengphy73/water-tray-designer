@@ -65,11 +65,11 @@ function renderSummary(spec, built) {
       ? `外側四條直立外角 R ${fmt(spec.shellR)} mm` + (Math.abs(spec.shellRReq - spec.shellR) > 1e-9 ? `（已由 ${fmt(spec.shellRReq)} mm 限制）` : '')
       : '直角'],
     ['外殼列印', `背面貼床，佔床 ${fmt(spec.W)} × ${fmt(spec.H)} mm，列印高度 ${fmt(spec.D)} mm`],
-    ['格柵蓋', `${fmt(spec.lidW)} × ${fmt(spec.lidD)} × ${fmt(spec.lidT)} mm，${spec.slotPlan.n} 條排水槽`],
-    ['格柵承口', `左右凸緣之間 ${fmt(spec.openingW)} × ${fmt(spec.openingD)} mm，蓋子每側壓住約 ${fmt(spec.overlap)} mm`],
+    ['格柵蓋', `${fmt(spec.lidW)} × ${fmt(spec.lidD)} × ${fmt(spec.lidT)} mm，${spec.slotPlan.n} 條排水槽` + (spec.slotPlan.beams && spec.slotPlan.beams.length ? `，${spec.slotPlan.beams.length} 條齊平橫樑` : '')],
+    ['格柵承口', `左右凸緣之間 ${fmt(spec.openingW)} × ${fmt(spec.openingD)} mm，蓋子每側壓住約 ${fmt(spec.overlap)} mm，與外殼頂面齊平`],
     ['集水盒外形', `${fmt(spec.boxW)} × ${fmt(spec.boxD)} × ${fmt(spec.catchBoxH)} mm（不含前方指扣）`],
     ['集水盒內部', `${fmt(spec.catchInner.w)} × ${fmt(spec.catchInner.d)} × ${fmt(spec.catchInner.h)} mm`],
-    ['集水盒容量', `${fmt(spec.catchInner.mL, 0)} mL`]
+    ['集水盒容量', `${fmt(spec.catchInner.mLNet ?? spec.catchInner.mL, 0)} mL` + (spec.catchInner.pocketMl > 0.05 ? `（未扣口袋前 ${fmt(spec.catchInner.mL, 0)} mL，口袋佔 ${fmt(spec.catchInner.pocketMl, 1)} mL）` : '')]
   ];
   if (spec.hasDrawer) {
     items.push(
@@ -81,7 +81,10 @@ function renderSummary(spec, built) {
     items.push(['收納抽屜', '已省略']);
   }
   items.push(
+    ...(spec.catchPull && spec.catchPull.hasPocket ? [['集水盒手指口袋', `${fmt(spec.catchPull.pocketW)} × ${fmt(spec.catchPull.pocketDepth)} × ${fmt(spec.catchPull.pocketH)} mm（寬 × 深 × 開口高），勾子前伸 ${fmt(spec.catchPull.pullOut)} mm`]] : []),
+    ...(spec.drawerPull && spec.drawerPull.hasPocket ? [['抽屜手指口袋', `${fmt(spec.drawerPull.pocketW)} × ${fmt(spec.drawerPull.pocketDepth)} × ${fmt(spec.drawerPull.pocketH)} mm（寬 × 深 × 開口高），勾子前伸 ${fmt(spec.drawerPull.pullOut)} mm`]] : []),
     ['滑動間隙', `每側 ${fmt(spec.c, 2)} mm；盒體寬、深、高 = 隔間減去兩側間隙`],
+    ['蓋子間隙', `每側 ${fmt(spec.lidC, 2)} mm；蓋底另有 ${fmt(spec.lidChamfer, 2)} mm 的 45° 倒角`],
     ['三角面', built.map((p) => `${p.title} ${p.analysis.triangles}`).join(' · ')]
   );
   for (const [label, value] of items) box.append(row(label, value));

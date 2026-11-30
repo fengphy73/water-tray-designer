@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="出水口接水收納架設計器。調整尺寸，預覽並下載可列印的外殼、格柵蓋、集水盒與收納抽屜 STL。">
-  <title>出水口接水收納架設計器 v1.1</title>
+  <title>出水口接水收納架設計器 v1.2</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/styles.css">
 </head>
@@ -16,7 +16,7 @@
         <h1>出水口接水收納架設計器</h1>
         <p class="intro">放在檯面上、出水口正下方。杯子坐在格柵蓋上，水滴落入可抽出的集水盒，下方是收納抽屜。熱水瓶（例如象印 CV-DHF50，約 22 寬 × 28 深 × 40 高 cm）不用墊高。單位 mm。</p>
       </div>
-      <p class="version">v1.0</p>
+      <p class="version">v1.2</p>
     </header>
 
     <div class="layout">
@@ -29,10 +29,11 @@
           <label><span class="field-title">壁厚 <span class="unit">mm</span></span><input id="wall" type="number" min="2" max="5" step="0.5" value="3"></label>
           <label class="wide"><span class="field-title">外殼圓角半徑 <span class="unit">mm</span></span><input id="shellR" type="number" min="0" max="8" step="0.5" value="5"><span class="hint">只倒外殼外側四條直立外角，其他邊維持直角。0 為直角。若大於壁厚可容許的值，會自動縮小，以免切到內腔或讓前緣過薄。</span></label>
           <label class="wide"><span class="field-title">集水盒深度 <span class="unit">mm</span></span><input id="catchDepth" type="number" min="15" max="40" step="1" value="25"><span class="hint">盒內可盛水的高度，不含盒底。</span></label>
-          <label><span class="field-title">格柵蓋厚 <span class="unit">mm</span></span><input id="lidT" type="number" min="3" max="6" step="0.5" value="4"></label>
+          <label><span class="field-title">格柵蓋厚 <span class="unit">mm</span></span><input id="lidT" type="number" min="3" max="6" step="0.5" value="6"><span class="hint">外殼頂部凹槽深度與蓋厚相同，蓋子放進去後與外殼頂面齊平。</span></label>
           <label><span class="field-title">格柵槽寬 <span class="unit">mm</span></span><input id="slotW" type="number" min="2" max="6" step="0.5" value="3"></label>
           <label><span class="field-title">格柵肋寬 <span class="unit">mm</span></span><input id="ribW" type="number" min="2" max="6" step="0.5" value="3"></label>
-          <label class="wide"><span class="field-title">滑動間隙（每側） <span class="unit">mm</span></span><input id="clearance" type="number" min="0.2" max="1" step="0.1" value="0.4"><span class="hint">集水盒與抽屜的寬、深、高，每側都留這個空隙。</span></label>
+          <label class="wide"><span class="field-title">滑動間隙（每側） <span class="unit">mm</span></span><input id="clearance" type="number" min="0.2" max="1" step="0.1" value="0.4"><span class="hint">只用於集水盒與抽屜的寬、深、高，每側都留這個空隙。</span></label>
+          <label class="wide"><span class="field-title">蓋子間隙（每側） <span class="unit">mm</span></span><input id="lidClearance" type="number" min="0.3" max="2" step="0.1" value="0.8"><span class="hint">格柵蓋與外殼頂部凹槽的每側空隙。蓋底另有 0.8 mm 的 45° 倒角，比較容易放進去。</span></label>
           <label><span class="field-title">列印平台寬 <span class="unit">mm</span></span><input id="bedX" type="number" min="80" max="600" step="1" value="250"></label>
           <label><span class="field-title">列印平台深 <span class="unit">mm</span></span><input id="bedY" type="number" min="80" max="600" step="1" value="250"></label>
         </div>
@@ -42,7 +43,9 @@
           <li>量出水口底部到檯面的距離。架子放在檯面上，熱水瓶本身不要墊高。</li>
           <li>杯子放在格柵蓋上。把總高度 H 設成杯口比出水口低 2–3 cm。粗估：H ≈ 出水口離檯面 − 杯高 − 20～30 mm。</li>
           <li>水滴從格柵槽落入集水盒。集水盒與抽屜都從前方抽出，倒水時不必掀開格柵蓋。抽屜內部高度不到 25 mm 時會自動省略抽屜與下層隔間。</li>
-          <li>下載的 STL 是單一封閉殼、單位 mm，已平放。外殼背面貼床（開口朝上）；格柵蓋、集水盒、抽屜底面貼床。某一件超過列印平台時，右上方會標示。</li>
+          <li>格柵蓋有兩條與蓋面齊平的橫向實心樑，加強跨距剛性；槽在樑兩邊仍貫通。蓋底一圈 45° 倒角，不要在蓋底加肋（會碰到集水盒）。</li>
+          <li>集水盒與抽屜前方是加大的 45° 勾形把手，勾子後方有封閉的手指口袋，手可伸入勾住。集水盒的口袋不與盛水空間相通。外殼前方開口外才是把手，不會撞到外殼。</li>
+          <li>下載的 STL 是單一封閉殼、單位 mm，已平放。外殼背面貼床（開口朝上）；格柵蓋、集水盒、抽屜底面貼床。勾子底面與口袋頂面採 45°，一般可免支撐。某一件超過列印平台時，右上方會標示。</li>
         </ol>
       </section>
 
