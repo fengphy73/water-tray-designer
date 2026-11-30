@@ -5,7 +5,7 @@ import { meshToStl } from '../js/stl.js';
 
 const printSet = {
   ...defaultParams(),
-  H: 150, W: 150, D: 130, catchDepth: 20, lidT: 4, slotW: 3, ribW: 3, clearance: 0.4, shellR: 5
+  H: 150, W: 150, D: 130, catchDepth: 20, lidT: 6, slotW: 3, ribW: 3, clearance: 0.4, lidClearance: 0.8, shellR: 5
 };
 
 const cases = [
@@ -75,8 +75,12 @@ for (const item of cases) {
   } else if (spec.catchBoxH > spec.catchCompH - 2 * spec.c + 0.05) {
     fail(`${item.name} catch box taller than the cavity allows`);
   }
-  near(spec.lidW, spec.recessW - 2 * spec.c, `${item.name} lid width`);
-  near(spec.lidD, spec.recessD - spec.c, `${item.name} lid depth`);
+  near(spec.lidW, spec.recessW - 2 * spec.lidC, `${item.name} lid width`);
+  near(spec.lidD, spec.recessD - spec.lidC, `${item.name} lid depth`);
+  near(spec.overlap, spec.ledgeW - spec.lidC, `${item.name} lid overlap uses lid clearance`);
+  if (spec.slotPlan.y1 - spec.slotPlan.y0 >= 32 - 1e-6 && spec.slotPlan.beams.length !== 2) {
+    fail(`${item.name} expected 2 flush lid beams, got ${spec.slotPlan.beams.length}`);
+  }
   if (!(spec.lidW > spec.openingW + 1)) fail(`${item.name} lid falls through the ledge opening in X`);
   if (!(spec.lidD > spec.openingD + 1)) fail(`${item.name} lid falls through the ledge opening in Y`);
   near(spec.overlap, (spec.lidW - spec.openingW) / 2, `${item.name} side overlap`);
@@ -99,9 +103,16 @@ for (const item of cases) {
       bbox: `X ${sx.min.toFixed(2)}–${sx.max.toFixed(2)} (${sx.span.toFixed(2)})  Y ${sy.min.toFixed(2)}–${sy.max.toFixed(2)} (${sy.span.toFixed(2)})  Z ${sz.min.toFixed(2)}–${sz.max.toFixed(2)} (${sz.span.toFixed(2)})`
     };
     console.log(JSON.stringify(info));
-    if (!analysis.watertight || analysis.volume <= 0 || analysis.components !== 1) {
-      fail(`${item.name} ${part.id} is not a watertight single shell`);
+    if (analysis.openEdges !== 0 || analysis.volume <= 0 || analysis.components !== 1 || !analysis.watertight) {
+      fail(`${item.name} ${part.id} is not a closed single shell (open ${analysis.openEdges}, non-manifold ${analysis.nonManifoldEdges}, components ${analysis.components})`);
       if (analysis.openSamples.length) console.error('open edges', JSON.stringify(analysis.openSamples));
+    }
+    const tray = part.id === 'catch' || part.id === 'drawer';
+    if (!tray && analysis.nonManifoldEdges !== 0) {
+      fail(`${item.name} ${part.id} has ${analysis.nonManifoldEdges} non-manifold edges`);
+    }
+    if (tray && analysis.nonManifoldEdges > 4) {
+      fail(`${item.name} ${part.id} has ${analysis.nonManifoldEdges} non-manifold edges (expected at most 4 at the hook/pocket junction)`);
     }
     if (sx.min < -0.05 || sy.min < -0.05 || sz.min < -0.05) fail(`${item.name} ${part.id} is not on the bed`);
     const bboxVol = sx.span * sy.span * sz.span;
@@ -128,6 +139,13 @@ for (const item of cases) {
     const solidPlate = spec.lidW * spec.lidD * spec.lidT;
     if (!(lidAnalysis.volume < solidPlate * 0.97)) fail(`${item.name} grille slots did not remove material`);
   }
+  const hookOutside = (pull, label) => {
+    if (!pull) return;
+    const yFront = spec.c - pull.pullOut;
+    if (!(yFront < -0.05)) fail(`${item.name} ${label} hook still sits inside the shell front (y = ${yFront})`);
+  };
+  hookOutside(spec.catchPull, 'catch');
+  hookOutside(spec.drawerPull, 'drawer');
   if (spec.hasDrawer) {
     const dPull = spec.drawerPull ? spec.drawerPull.pullOut : 0;
     const drawer = byId.drawer;

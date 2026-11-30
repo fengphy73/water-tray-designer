@@ -8,10 +8,11 @@ export const LIMITS = {
   D: { min: 100, max: 240, step: 1, def: 140, label: '深度 D' },
   wall: { min: 2, max: 5, step: 0.5, def: 3, label: '壁厚' },
   catchDepth: { min: 15, max: 40, step: 1, def: 25, label: '集水盒深度' },
-  lidT: { min: 3, max: 6, step: 0.5, def: 4, label: '格柵蓋厚' },
+  lidT: { min: 3, max: 6, step: 0.5, def: 6, label: '格柵蓋厚' },
   slotW: { min: 2, max: 6, step: 0.5, def: 3, label: '格柵槽寬' },
   ribW: { min: 2, max: 6, step: 0.5, def: 3, label: '格柵肋寬' },
   clearance: { min: 0.2, max: 1, step: 0.1, def: 0.4, label: '滑動間隙（每側）' },
+  lidClearance: { min: 0.3, max: 2, step: 0.1, def: 0.8, label: '蓋子間隙（每側）' },
   bedX: { min: 80, max: 600, step: 1, def: 250, label: '列印平台寬' },
   bedY: { min: 80, max: 600, step: 1, def: 250, label: '列印平台深' },
   shellR: { min: 0, max: 8, step: 0.5, def: 5, label: '外殼圓角半徑' }
@@ -32,6 +33,25 @@ export function effectiveShellR(wall, requested) {
   const want = Number.isFinite(r) && r > 0 ? r : 0;
   return Math.min(want, maxShellR(wall));
 }
+
+/** Bottom perimeter chamfer on the grille lid. 45°, mm. */
+export const LID_CHAMFER = 0.8;
+/** Width of each flush transverse beam on the lid. mm. */
+export const LID_BEAM_W = 8;
+const LID_OVERLAP_MIN = 1.5;
+
+/**
+ * Hook and a closed inward finger pocket. The pocket opening matches the
+ * hook attachment so the front wall stays a single face (watertight weld).
+ * Drawer: hook reaches 20 mm forward, lip 10 mm, pocket about 16 mm deep.
+ * Catch box is short, so the hook is 10 mm forward with an 8 mm lip, and
+ * the pocket uses the full hook opening with a 15 mm reach if it fits.
+ */
+export const POCKET_WALL = 2;
+export const PULL_TARGET = {
+  drawer: { pullOut: 20, lipH: 10, wantW: 90, pocketDepth: 16 },
+  catch: { pullOut: 10, lipH: 8, wantW: 90, pocketDepth: 15 }
+};
 
 export function defaultParams() {
   const params = {};
@@ -57,28 +77,92 @@ export function sanitizeParams(raw) {
   return { params, clamped };
 }
 
-/** Finger pull kept on the front wall, above the floor, clear of the side walls. */
-function pullFor(boxW, boxH, t) {
+/**
+ * Front hook plus a closed inward finger pocket.
+ * The hook's first layer is fully backed by the front wall; the pocket
+ * opening starts just above that, so the hook can print at 45° without
+ * supports and still leave a cavity behind the lip.
+ */
+function pullFor(boxW, boxH, t, kind) {
+  const roof = 2;
+  const frame = POCKET_WALL;
+  const starter = 0;
   const zLo = t + 0.6;
-  const zHi = boxH - 0.6;
+  const zHi = boxH - roof;
   const avail = zHi - zLo;
   if (!(avail >= 6)) return null;
-  let pullOut = 9;
-  let lipH = 3.5;
-  if (lipH + pullOut > avail) {
-    const scale = avail / (lipH + pullOut);
-    pullOut *= scale;
-    lipH *= scale;
+  const target = PULL_TARGET[kind] || PULL_TARGET.catch;
+  let pullOut = target.pullOut;
+  let lipH = target.lipH;
+  let pocketDepth = target.pocketDepth;
+  const hookH0 = lipH + pullOut;
+  const reduced = [];
+  if (hookH0 > avail) {
+    if (kind === 'catch') {
+      lipH = Math.min(lipH, Math.max(5, avail * 0.35));
+      pullOut = Math.max(4, avail - lipH);
+    } else {
+      const scale = avail / hookH0;
+      pullOut *= scale;
+      lipH *= scale;
+    }
+    reduced.push('hook');
+  } else if (kind === 'catch' && hookH0 < avail) {
+    pullOut += Math.min(avail - hookH0, Math.max(0, 20 + starter - pullOut));
   }
   const height = lipH + pullOut;
-  const pz0 = zLo + (avail - height) / 2;
-  const pz1 = pz0 + height;
-  const pzLip = pz1 - lipH;
-  const maxW = boxW - 2 * t - 2;
-  const pullW = Math.min(64, Math.max(16, Math.min(maxW, boxW * 0.46)));
+  let pz0, pz1, pzLip;
+  if (kind === 'catch') {
+    pz1 = zHi;
+    pzLip = pz1 - lipH;
+    pz0 = pzLip - pullOut;
+  } else {
+    pz0 = zLo + (avail - height) / 2;
+    pz1 = pz0 + height;
+    pzLip = pz1 - lipH;
+  }
+  if (pz0 < zLo - 1e-9) {
+    const shift = zLo - pz0;
+    pz0 += shift;
+    pzLip += shift;
+    pz1 += shift;
+  }
+  const pockZ0 = pz0 + starter;
+  let pocketH = Math.max(0, pzLip - pockZ0);
+  if (kind === 'drawer' && pocketH > 20) pocketH = 20;
+  const pockZ1 = pockZ0 + pocketH;
+  const yInnerClear = Math.max(0, pocketH - 2);
+  const maxDepth = t + yInnerClear;
+  if (pocketDepth > maxDepth) {
+    pocketDepth = maxDepth;
+    reduced.push('pocketDepth');
+  }
+  const hasPocket = pocketH >= 6 && pocketDepth >= t + 4;
+  if (!hasPocket) pocketDepth = 0;
+  const maxW = boxW - 2 * t - 2 * frame - 2;
+  const pullW = Math.min(target.wantW, Math.max(16, maxW));
   const px0 = (boxW - pullW) / 2;
   const px1 = px0 + pullW;
-  return { pullOut, lipH, pullW, px0, px1, pz0, pzLip, pz1 };
+  const pocketW = hasPocket ? Math.max(16, pullW - 2 * frame) : 0;
+  const qx0 = (boxW - pocketW) / 2;
+  const qx1 = qx0 + pocketW;
+  const zBack = hasPocket ? pockZ1 - Math.max(0, pocketDepth - t) : pockZ1;
+  return {
+    kind, pullOut, lipH, pullW, px0, px1, pz0, pzLip, pz1,
+    hasPocket, pocketH, pocketDepth, pocketW, qx0, qx1, pockZ0, pockZ1, zBack,
+    starter, frame, reduced, target, roof
+  };
+}
+
+function pocketIntrusionMl(pull, t, boxH) {
+  if (!pull || !pull.hasPocket) return 0;
+  const tw = POCKET_WALL;
+  const depthIn = Math.max(0, pull.pocketDepth - t) + tw;
+  const width = pull.pocketW + 2 * tw;
+  const floorZ = Math.max(t, pull.pz0 - tw);
+  const cap = Math.min(boxH, pull.pz1 + tw);
+  const height = Math.max(0, cap - floorZ);
+  return width * depthIn * height / 1000;
 }
 
 function slotsFor(lidW, lidD, slotW, ribW, borderX, borderFront, borderBack) {
@@ -118,7 +202,7 @@ function fitsBed(sizeX, sizeY, bedX, bedY) {
 
 export function derive(raw) {
   const { params, clamped } = sanitizeParams(raw);
-  const { H, W, D, wall: t, catchDepth, lidT, slotW, ribW, clearance: c, bedX, bedY, shellR: shellRReq } = params;
+  const { H, W, D, wall: t, catchDepth, lidT, slotW, ribW, clearance: c, lidClearance: lidCReq, bedX, bedY, shellR: shellRReq } = params;
   const warnings = [];
   if (clamped.length) warnings.push({ level: 'info', text: '有參數超出允許範圍，已調整到最接近的可用值。' });
 
@@ -184,15 +268,33 @@ export function derive(raw) {
 
   const recessW = compW;
   const recessD = compD;
-  const lidW = recessW - 2 * c;
-  const lidD = recessD - c;
+  let lidC = lidCReq;
+  if (ledgeW - lidC < LID_OVERLAP_MIN) {
+    lidC = Math.max(LIMITS.lidClearance.min, ledgeW - LID_OVERLAP_MIN);
+    warnings.push({
+      level: 'info',
+      text: `蓋子間隙 ${fmt(lidCReq, 2)} mm 會讓凸緣重疊太少，已改用 ${fmt(lidC, 2)} mm。`
+    });
+  }
+  const lidW = recessW - 2 * lidC;
+  const lidD = recessD - lidC;
   const openingW = W - 2 * t - 2 * ledgeW;
   const openingD = D - t - ledgeW;
-  const overlap = ledgeW - c;
+  const overlap = ledgeW - lidC;
+  const lidChamfer = Math.min(LID_CHAMFER, Math.max(0, lidT - 0.8));
   const borderX = overlap + 1.2;
   const borderBack = overlap + 1.2;
   const borderFront = Math.max(3, ribW);
   const slotPlan = slotsFor(lidW, lidD, slotW, ribW, borderX, borderFront, borderBack);
+  const slotSpan = slotPlan.y1 - slotPlan.y0;
+  const beams = [];
+  if (slotPlan.n > 0 && slotSpan >= LID_BEAM_W * 2 + 16) {
+    for (const frac of [1 / 3, 2 / 3]) {
+      const mid = slotPlan.y0 + frac * slotSpan;
+      beams.push({ y0: mid - LID_BEAM_W / 2, y1: mid + LID_BEAM_W / 2 });
+    }
+  }
+  slotPlan.beams = beams;
   if (slotPlan.n === 0) {
     warnings.push({
       level: 'warn',
@@ -200,16 +302,47 @@ export function derive(raw) {
     });
   }
 
-  const catchPull = pullFor(boxW, catchBoxH, t);
+  const catchPull = pullFor(boxW, catchBoxH, t, 'catch');
   const drawerBoxH = hasDrawer ? drawerCompH - 2 * c : 0;
-  const drawerPull = hasDrawer ? pullFor(boxW, drawerBoxH, t) : null;
+  const drawerPull = hasDrawer ? pullFor(boxW, drawerBoxH, t, 'drawer') : null;
+  if (catchPull && catchPull.hasPocket && (catchPull.pocketH < 20 - 1e-6 || catchPull.pocketDepth < 15 - 1e-6)) {
+    const needAvail = 20 + (PULL_TARGET.catch.lipH || 8);
+    const needBoxH = needAvail + catchPull.roof + t + 0.6;
+    const extra = Math.max(0, needBoxH - catchBoxH);
+    warnings.push({
+      level: 'info',
+      text: extra > 0.05
+        ? `集水盒高度有限，手指口袋做成 ${fmt(catchPull.pocketW)} × ${fmt(catchPull.pocketDepth)} × ${fmt(catchPull.pocketH)} mm（寬×深×開口高），小於理想的 80–90 × 15–20 × 20 mm。若要做滿 20 mm 開口高，盛水深度大約還要再加 ${fmt(extra, 1)} mm。`
+        : `集水盒手指口袋做成 ${fmt(catchPull.pocketW)} × ${fmt(catchPull.pocketDepth)} × ${fmt(catchPull.pocketH)} mm（寬×深×開口高），小於理想的 80–90 × 15–20 × 20 mm。`
+    });
+  }
   const catchZ = hasDrawer ? zDiv1 + c : t + c;
   const drawerZ = t + c;
 
   const innerW = boxW - 2 * t;
   const innerD = boxD - 2 * t;
-  const catchInner = { w: innerW, d: innerD, h: catchInterior, mL: innerW * innerD * catchInterior / 1000 };
-  const drawerInner = hasDrawer ? { w: innerW, d: innerD, h: drawerInterior } : null;
+  const catchRectMl = innerW * innerD * catchInterior / 1000;
+  const catchPocketMl = pocketIntrusionMl(catchPull, t, catchBoxH);
+  const drawerPocketMl = hasDrawer ? pocketIntrusionMl(drawerPull, t, drawerBoxH) : 0;
+  const catchInner = {
+    w: innerW, d: innerD, h: catchInterior,
+    mL: catchRectMl,
+    mLNet: Math.max(0, catchRectMl - catchPocketMl),
+    pocketMl: catchPocketMl
+  };
+  const drawerInner = hasDrawer ? {
+    w: innerW, d: innerD, h: drawerInterior,
+    pocketMl: drawerPocketMl
+  } : null;
+
+  const hookOutside = (pull) => {
+    if (!pull) return true;
+    const yFront = c - pull.pullOut;
+    return yFront < -0.05;
+  };
+  if (!hookOutside(catchPull) || (hasDrawer && !hookOutside(drawerPull))) {
+    warnings.push({ level: 'warn', text: '把手前伸不足，可能縮進外殼前方開口內。' });
+  }
 
   const footprints = {
     shell: { x: W, y: H, z: D },
@@ -247,7 +380,7 @@ export function derive(raw) {
 
   return {
     params, warnings, hasDrawer, nominalDrawerInterior, drawerMinH, planesOk,
-    W, D, H, t, c, lidT, ledgeW, slotW, ribW, bedX, bedY,
+    W, D, H, t, c, lidC, lidT, lidChamfer, ledgeW, slotW, ribW, bedX, bedY,
     shellRReq, shellR, shellRMax,
     catchInterior, catchReduced, catchDepth,
     zFloor, zDiv0, zDiv1, zLid, catchZ, drawerZ,
